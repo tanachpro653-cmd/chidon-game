@@ -1,0 +1,457 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>פיילוט חידון הבמה — גרסה 5: רשת</title>
+<!--
+  גרסה 5 (10.08.2026) — דרך א': סנכרון בין מכשירים אמיתיים.
+  המפעיל פותח חדר ומקבל קוד בן 4 ספרות; מסך ומתמודדים מצטרפים עם הקוד,
+  מכל מכשיר עם דפדפן ואינטרנט (כולל נקודה חמה). תשתית: PeerJS (WebRTC).
+  חדש: כפתור "החלפת תפקיד" בכל המסכים. ארכיטקטורת 4 שכבות נשמרת.
+-->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;700;900&family=Frank+Ruhl+Libre:wght@400;700;900&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.5/peerjs.min.js"></script>
+<style>
+:root{
+  --primary:#622519; --primary-dark:#4a1b12; --accent:#39586c;
+  --bg:#f4efe9; --card:#ffffff; --gold:#c9a227; --good:#2e7d32; --bad:#b3261e;
+  --font-ui:'Rubik',sans-serif; --font-verse:'Frank Ruhl Libre',serif;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:var(--font-ui);background:var(--bg);color:var(--primary-dark);min-height:100vh}
+.screen{display:none;min-height:100vh;flex-direction:column}
+.screen.active{display:flex}
+#rolePicker{align-items:center;justify-content:center;gap:24px;text-align:center;padding:20px}
+#rolePicker h1{color:var(--primary);font-size:2rem;font-weight:900}
+#rolePicker p{color:var(--accent);max-width:520px;line-height:1.6}
+.roleBtns{display:flex;gap:16px;flex-wrap:wrap;justify-content:center}
+.roleBtn{background:var(--primary);color:#fff;border:none;border-radius:14px;padding:20px 30px;font-size:1.2rem;font-family:inherit;font-weight:700;cursor:pointer;box-shadow:0 4px 14px rgba(98,37,25,.25)}
+.roleBtn.alt{background:var(--accent)}
+.roleBtn.gold{background:var(--gold);color:var(--primary-dark)}
+#joinCodeWrap{display:flex;gap:10px;justify-content:center;align-items:center;flex-wrap:wrap}
+#joinCode{border:3px solid var(--accent);border-radius:12px;padding:14px;font-size:1.6rem;font-family:inherit;text-align:center;width:150px;letter-spacing:6px;font-weight:900}
+.backBtn{position:fixed;top:10px;left:10px;z-index:99;background:rgba(0,0,0,.25);color:#fff;border:1px solid rgba(255,255,255,.4);border-radius:8px;padding:6px 14px;font-family:inherit;font-size:.9rem;cursor:pointer}
+#netStatus{position:fixed;bottom:10px;left:10px;z-index:99;font-size:.85rem;color:var(--accent);background:rgba(255,255,255,.85);border-radius:8px;padding:4px 10px}
+.codeBadge{background:var(--gold);color:var(--primary-dark);border-radius:10px;padding:4px 14px;font-weight:900;letter-spacing:3px;font-size:1.2rem}
+#hall{background:linear-gradient(160deg,var(--primary-dark),var(--primary) 55%,#7a3322)}
+#hall header{display:flex;justify-content:space-between;align-items:center;padding:18px 30px;color:#fff}
+#hallTitle{font-weight:900;font-size:1.4rem}
+#hallTimer{font-size:3.2rem;font-weight:900;color:var(--gold);min-width:110px;text-align:center;font-variant-numeric:tabular-nums}
+#hallStage{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:30px;gap:30px}
+#hallQ{background:rgba(255,255,255,.96);border-radius:22px;padding:44px 56px;max-width:1000px;width:100%;text-align:center;box-shadow:0 10px 40px rgba(0,0,0,.35)}
+#hallQText{font-size:2.4rem;font-weight:700;line-height:1.45;color:var(--primary-dark)}
+#hallQText .verse{font-family:var(--font-verse);color:var(--primary);display:block;margin-top:14px;font-size:2.6rem}
+#hallOpts{display:grid;grid-template-columns:1fr 1fr;gap:16px;max-width:1000px;width:100%}
+.hallOpt{background:rgba(255,255,255,.14);border:2px solid rgba(255,255,255,.35);color:#fff;border-radius:14px;padding:20px 26px;font-size:1.5rem;text-align:center;transition:all .25s}
+.hallOpt.correct{background:var(--good);border-color:#fff;font-weight:900}
+.hallOpt.dim{opacity:.35}
+#hallPlayers{display:flex;gap:18px;padding:22px 30px;justify-content:center;flex-wrap:wrap}
+.pchip{background:rgba(255,255,255,.12);border:2px solid rgba(255,255,255,.3);border-radius:999px;padding:10px 24px;color:#fff;font-size:1.15rem;display:flex;align-items:center;gap:12px;transition:all .3s}
+.pchip .dot{width:14px;height:14px;border-radius:50%;background:#999}
+.pchip.answered .dot{background:var(--gold)}
+.pchip.right{background:var(--good);border-color:#fff}
+.pchip.wrong{background:var(--bad);border-color:#fff}
+.pchip .score{font-weight:900;color:var(--gold)}
+.pchip.right .score,.pchip.wrong .score{color:#fff}
+#hallMsg{color:#fff;font-size:1.8rem;font-weight:700;text-align:center;min-height:2.4rem}
+#player{background:var(--bg);padding:20px;gap:18px}
+#player header{display:flex;justify-content:space-between;align-items:center}
+#pName{font-weight:900;color:var(--primary);font-size:1.3rem}
+#pScore{background:var(--primary);color:var(--gold);border-radius:999px;padding:6px 18px;font-weight:900;font-size:1.2rem}
+#pTimer{font-size:1.6rem;font-weight:900;color:var(--accent);font-variant-numeric:tabular-nums}
+#pQ{background:var(--card);border-radius:16px;padding:24px;text-align:center;font-size:1.3rem;font-weight:700;line-height:1.5;box-shadow:0 3px 12px rgba(0,0,0,.08)}
+#pQ .verse{font-family:var(--font-verse);color:var(--primary);display:block;margin-top:10px;font-size:1.45rem}
+#pOpts{display:grid;grid-template-columns:1fr;gap:12px;flex:1;align-content:start}
+.pOpt{background:var(--card);border:3px solid var(--accent);border-radius:14px;padding:18px;font-size:1.25rem;font-family:inherit;font-weight:500;cursor:pointer;transition:all .15s}
+.pOpt.chosen{background:var(--accent);color:#fff;font-weight:900}
+.pOpt.locked{pointer-events:none;opacity:.55}
+.pOpt.chosen.locked{opacity:1}
+.pOpt.reveal-right{background:var(--good);border-color:var(--good);color:#fff}
+.pOpt.reveal-wrong{background:var(--bad);border-color:var(--bad);color:#fff}
+#pOpenWrap{display:flex;gap:10px}
+#pOpenInput{flex:1;border:3px solid var(--accent);border-radius:14px;padding:16px;font-size:1.3rem;font-family:inherit;text-align:center}
+#pOpenSend{background:var(--primary);color:#fff;border:none;border-radius:14px;padding:16px 26px;font-size:1.2rem;font-family:inherit;font-weight:700;cursor:pointer}
+#pMsg{text-align:center;font-size:1.3rem;font-weight:700;min-height:2rem;color:var(--accent)}
+#pJoin{background:var(--card);border-radius:16px;padding:30px;display:flex;flex-direction:column;gap:14px;max-width:420px;margin:40px auto;box-shadow:0 4px 16px rgba(0,0,0,.1)}
+#host{background:#eef1f4;padding:24px;gap:18px}
+#host h2{color:var(--accent);font-weight:900}
+.hostRow{display:flex;gap:12px;flex-wrap:wrap;align-items:center}
+.hbtn{background:var(--accent);color:#fff;border:none;border-radius:10px;padding:14px 22px;font-size:1.05rem;font-family:inherit;font-weight:700;cursor:pointer}
+.hbtn.primary{background:var(--primary)}
+.hbtn.gold{background:var(--gold);color:var(--primary-dark)}
+.hbtn:disabled{opacity:.4;cursor:default}
+#hostState{background:var(--card);border-radius:12px;padding:18px;font-size:1.05rem;line-height:1.7;box-shadow:0 2px 8px rgba(0,0,0,.07)}
+#hostAnswers{background:var(--card);border-radius:12px;padding:18px;box-shadow:0 2px 8px rgba(0,0,0,.07)}
+#hostAnswers table{width:100%;border-collapse:collapse}
+#hostAnswers td,#hostAnswers th{padding:8px 10px;border-bottom:1px solid #e3e3e3;text-align:right;font-size:1rem}
+.judgeBtn{border:none;border-radius:8px;padding:6px 14px;font-family:inherit;font-weight:700;cursor:pointer;margin-inline-start:6px}
+.judgeBtn.ok{background:var(--good);color:#fff}
+.judgeBtn.no{background:var(--bad);color:#fff}
+.tag{display:inline-block;background:var(--gold);color:var(--primary-dark);border-radius:6px;padding:2px 10px;font-size:.85rem;font-weight:700;margin-inline-start:8px}
+.screenLabel{text-align:center;font-weight:700;color:var(--accent);font-size:1rem}
+@media(min-width:700px){#pOpts{grid-template-columns:1fr 1fr}}
+</style>
+</head>
+<body>
+<button class="backBtn" id="backBtn" style="display:none" onclick="goHome()">⌂ החלפת תפקיד</button>
+<div id="netStatus" style="display:none"></div>
+
+<section id="rolePicker" class="screen active">
+  <h1>פיילוט חידון הבמה <span style="font-size:1rem;background:var(--gold);color:var(--primary-dark);border-radius:8px;padding:4px 12px;vertical-align:middle">גרסה 5.1 · רשת</span></h1>
+  <p>המפעיל לוחץ "פתיחת משחק חדש" ומקבל קוד בן 4 ספרות. כל מכשיר אחר — מסך האולם, טאבלט של מתמודד — מזין את הקוד ומצטרף. עובד בין מכשירים שונים דרך האינטרנט (גם נקודה חמה).</p>
+  <button class="roleBtn gold" onclick="startHost()">🎛️ פתיחת משחק חדש (עמדת המפעיל)</button>
+  <div id="joinCodeWrap">
+    <input id="joinCode" placeholder="קוד" maxlength="4" inputmode="numeric">
+    <button class="roleBtn" onclick="joinAs('hall')">🖥️ מסך האולם</button>
+    <button class="roleBtn alt" onclick="joinAs('player')">📱 מתמודד</button>
+  </div>
+  <p id="pickErr" style="color:var(--bad);font-weight:700;min-height:1.4rem"></p>
+</section>
+
+<section id="hall" class="screen">
+  <header><div id="hallTitle">חידון התנ״ך · פיילוט <span class="codeBadge" id="hallCode"></span></div><div id="hallTimer">—</div></header>
+  <div id="hallStage">
+    <div id="hallMsg">ממתינים למתמודדים…</div>
+    <div id="hallQ" style="display:none"><div id="hallQText"></div></div>
+    <div id="hallOpts"></div>
+  </div>
+  <div id="hallPlayers"></div>
+</section>
+
+<section id="player" class="screen">
+  <div id="pJoin">
+    <div style="text-align:center;font-weight:900;color:var(--primary);font-size:1.3rem">עמדת מתמודד · בחרו את שמכם</div>
+    <div id="joinList" style="display:flex;flex-direction:column;gap:10px"></div>
+    <div id="joinEmpty" style="text-align:center;color:var(--accent);line-height:1.6">עדיין אין מתמודדים ברשימה.<br>הוסיפו מתמודדים בעמדת המפעיל.</div>
+  </div>
+  <div id="pGame" style="display:none;flex-direction:column;gap:18px;flex:1">
+    <div class="screenLabel">עמדת מתמודד</div>
+    <header><span id="pName"></span><span id="pTimer">—</span><span id="pScore">0</span></header>
+    <div id="pQ" style="display:none"></div>
+    <div id="pOpts"></div>
+    <div id="pOpenWrap" style="display:none">
+      <input id="pOpenInput" placeholder="התשובה שלך…">
+      <button id="pOpenSend" onclick="sendOpen()">שליחה</button>
+    </div>
+    <div id="pMsg">ממתינים לתחילת המשחק…</div>
+  </div>
+</section>
+
+<section id="host" class="screen">
+  <h2>🎛️ עמדת המפעיל <span class="codeBadge" id="hostCode"></span></h2>
+  <div class="hostRow">
+    <input id="newPlayerName" placeholder="שם מתמודד" maxlength="20" style="border:2px solid var(--accent);border-radius:10px;padding:12px;font-size:1.05rem;font-family:inherit">
+    <button class="hbtn primary" onclick="addPlayer()">➕ הוסף מתמודד</button>
+  </div>
+  <div class="hostRow">
+    <button class="hbtn primary" id="btnStart" onclick="hostStart()">התחלת משחק</button>
+    <button class="hbtn" id="btnNext" onclick="hostNext()" disabled>השאלה הבאה</button>
+    <button class="hbtn gold" id="btnReveal" onclick="hostReveal()" disabled>חשיפת תשובה</button>
+    <button class="hbtn" onclick="hostReset()" style="background:#777">איפוס</button>
+  </div>
+  <div id="hostState">פתחו את הקוד למכשירים: הזינו אותו במסך האולם ובמכשירי המתמודדים.</div>
+  <div id="hostAnswers"><b>תשובות חיות</b><table id="hostTable"></table></div>
+</section>
+
+<script>
+/* ═══ שכבת התוכן ═══ (מקור זמן/ניקוד: FourQ.xml; שאלות 1-2 מתוכו; 3-4 דוגמאות להחלפה) */
+const CONTENT={
+  timer:60, points:4,
+  questions:[
+    {format:"closed",text:"מיהו האיש שתואר:",verse:"«אִישׁ בַּעַל שֵׂעָר וְאֵזוֹר עוֹר אָזוּר בְּמָתְנָיו»",options:["אֵלִיָּהוּ","אֱלִישָׁע","שְׁמוּאֵל","יוֹנָה"],correct:0},
+    {format:"closed",text:"באיזה ספר נאמר:",verse:"«שָׂרִים הֹלְכִים כַּעֲבָדִים עַל הָאָרֶץ»",options:["מִשְׁלֵי","קֹהֶלֶת","אִיּוֹב","תְּהִלִּים"],correct:1},
+    {format:"open",text:"השלימו את החסר ברצף:",verse:"שָׁאוּל · דָּוִד · שְׁלֹמֹה · ______",answer:"רחבעם"},
+    {format:"open",text:"השלימו את החסר ברצף:",verse:"בְּרֵאשִׁית · שְׁמוֹת · ______ · בְּמִדְבַּר",answer:"ויקרא"}
+  ]
+};
+
+/* ═══ שכבת המנוע: רשת (PeerJS) ═══
+   המפעיל הוא המארח: peer בשם chidon-tnx-<קוד>. שאר המכשירים מתחברים אליו. */
+const PREFIX='chidon-tnx-';
+let role=null, myId=null, myName=null, myChoice=null;
+let S={phase:'lobby',qIndex:-1,timeLeft:0,players:{},answers:{}};
+let timerInt=null, LS=null, LQ=null, lastQi=-1;
+let peer=null, conns=[], hostConn=null, gameCode='';
+
+function setStatus(t){const n=document.getElementById('netStatus');n.style.display='block';n.textContent=t;}
+function showScreen(id){
+  document.querySelectorAll('.screen').forEach(s=>s.classList.remove('active'));
+  document.getElementById(id).classList.add('active');
+  document.getElementById('backBtn').style.display=(id==='rolePicker')?'none':'block';
+}
+function goHome(){ location.reload(); }
+
+/* — מארח (מפעיל) — */
+function startHost(){
+  const err=document.getElementById('pickErr');
+  if(typeof Peer==='undefined'){err.textContent='רכיב הרשת לא נטען. ודאו שיש חיבור לאינטרנט ורעננו את הדף (F5).';return;}
+  err.textContent='';
+  role='host';
+  gameCode=String(Math.floor(1000+Math.random()*9000));
+  peer=new Peer(PREFIX+gameCode);
+  setStatus('פותח חדר…');
+  showScreen('host');
+  document.getElementById('hostCode').textContent='פותח חדר…';
+  const boot=setTimeout(()=>{setStatus('החיבור לשרת הרשת מתעכב. בדקו אינטרנט ורעננו (F5).');document.getElementById('hostCode').textContent='אין חיבור';},12000);
+  peer.on('open',()=>{
+    clearTimeout(boot);
+    document.getElementById('hostCode').textContent='קוד: '+gameCode;
+    setStatus('מחובר · קוד המשחק: '+gameCode);
+    renderHost();
+  });
+  peer.on('connection',c=>{
+    conns.push(c);
+    c.on('data',m=>handleHostMsg(m,c));
+    c.on('open',()=>sendState(c));
+    c.on('close',()=>{conns=conns.filter(x=>x!==c);});
+  });
+  peer.on('error',e=>{
+    if(String(e.type)==='unavailable-id'){startHost();}
+    else setStatus('שגיאת רשת: '+e.type);
+  });
+}
+function handleHostMsg(m,c){
+  if(m.t==='claim'){ if(S.players[m.id])S.players[m.id].claimed=true; pushState(); renderHost(); }
+  if(m.t==='answer'&&S.phase==='question'){ S.answers[m.id]={value:m.value}; pushState(); renderHost(); }
+  if(m.t==='who')sendState(c);
+}
+function stateMsg(){ return {t:'state',S:S,q:S.qIndex>=0?CONTENT.questions[S.qIndex]:null}; }
+function sendState(c){ try{c.send(stateMsg())}catch(e){} }
+function pushState(){ const m=stateMsg(); conns.forEach(c=>{try{c.send(m)}catch(e){}}); }
+function pushTick(){ const m={t:'tick',v:S.timeLeft}; conns.forEach(c=>{try{c.send(m)}catch(e){}}); }
+
+/* — מצטרפים (מסך / מתמודד) — */
+function joinAs(r){
+  const code=document.getElementById('joinCode').value.trim();
+  const err=document.getElementById('pickErr');
+  if(typeof Peer==='undefined'){err.textContent='רכיב הרשת לא נטען. ודאו שיש חיבור לאינטרנט ורעננו את הדף (F5).';return;}
+  if(!/^\d{4}$/.test(code)){err.textContent='הזינו קוד בן 4 ספרות שמופיע בעמדת המפעיל';return;}
+  err.textContent=''; role=r; gameCode=code;
+  setStatus('מתחבר…');
+  const boot=setTimeout(()=>{err.textContent='החיבור מתעכב. בדקו אינטרנט בשני המכשירים ונסו שוב.';setStatus('');},12000);
+  peer=new Peer();
+  peer.on('open',()=>clearTimeout(boot));
+  peer.on('open',()=>{
+    hostConn=peer.connect(PREFIX+code,{reliable:true});
+    hostConn.on('open',()=>{ setStatus('מחובר · קוד '+code); hostConn.send({t:'who'});
+      if(r==='hall'){document.getElementById('hallCode').textContent='קוד: '+code; showScreen('hall');}
+      else showScreen('player');
+    });
+    hostConn.on('data',m=>{
+      if(m.t==='tick')updateTimers(m.v);
+      if(m.t==='state')applyState(m.S,m.q);
+    });
+    hostConn.on('close',()=>setStatus('החיבור למפעיל נותק'));
+  });
+  peer.on('error',e=>{
+    if(String(e.type)==='peer-unavailable'){setStatus('');err.textContent='לא נמצא משחק עם הקוד הזה. ודאו שעמדת המפעיל פתוחה ושהקוד נכון.';}
+    else setStatus('שגיאת רשת: '+e.type);
+  });
+}
+function toHost(m){ if(hostConn)try{hostConn.send(m)}catch(e){} }
+
+/* — פעולות מתמודד — */
+function claimSlot(id){
+  if(!LS||!LS.players[id]||LS.players[id].claimed)return;
+  myId=id; myName=LS.players[id].name;
+  document.getElementById('pJoin').style.display='none';
+  document.getElementById('pGame').style.display='flex';
+  document.getElementById('pName').textContent=myName;
+  toHost({t:'claim',id:id});
+  renderPlayer(LS,LQ);
+}
+function pickOpt(i){
+  if(myChoice!==null||!LS||LS.phase!=='question')return;
+  myChoice=i; toHost({t:'answer',id:myId,value:i}); renderPlayer(LS,LQ);
+}
+function sendOpen(){
+  const v=document.getElementById('pOpenInput').value.trim();
+  if(!v||myChoice!==null||!LS||LS.phase!=='question')return;
+  myChoice=v; toHost({t:'answer',id:myId,value:v}); renderPlayer(LS,LQ);
+}
+
+/* — לוגיקת המשחק אצל המפעיל — */
+function addPlayer(){
+  const inp=document.getElementById('newPlayerName');
+  const n=inp.value.trim(); if(!n)return;
+  const id='c'+Math.random().toString(36).slice(2,8);
+  S.players[id]={name:n,score:0,claimed:false};
+  inp.value=''; inp.focus(); pushState(); renderHost();
+}
+function removePlayer(id){ delete S.players[id]; delete S.answers[id]; pushState(); renderHost(); }
+function hostStart(){ S.phase='question'; S.qIndex=0; startQuestion(); }
+function hostNext(){ if(S.qIndex+1>=CONTENT.questions.length){finishGame();return;} S.qIndex++; startQuestion(); }
+function startQuestion(){
+  S.answers={}; S.timeLeft=CONTENT.timer; S.phase='question';
+  clearInterval(timerInt);
+  timerInt=setInterval(()=>{ S.timeLeft--; pushTick(); if(S.timeLeft<=0){clearInterval(timerInt);hostReveal();} },1000);
+  pushState();
+  document.getElementById('btnReveal').disabled=false;
+  document.getElementById('btnNext').disabled=true;
+  document.getElementById('btnStart').disabled=true;
+  renderHost();
+}
+function hostReveal(){
+  if(S.qIndex<0||S.phase==='reveal')return;
+  clearInterval(timerInt);
+  document.getElementById('btnReveal').disabled=true;
+  const q=CONTENT.questions[S.qIndex];
+  if(q.format==='closed'){
+    for(const id in S.answers){
+      const ok=S.answers[id].value===q.correct;
+      S.answers[id].ok=ok;
+      if(ok)S.players[id].score+=CONTENT.points;
+    }
+    S.phase='reveal'; pushState(); renderHost(); afterReveal();
+  }else{
+    S.phase='judging'; renderHost();
+    document.getElementById('hostState').innerHTML=
+      'שאלה פתוחה: פסקו נכון/לא נכון ליד כל תשובה, ואז לחצו "אישור פסיקה".'+
+      ' <button class="hbtn gold" onclick="finishJudging()" style="padding:8px 16px">אישור פסיקה</button>'+
+      '<div style="margin-top:6px">התשובה הנכונה: <b>'+q.answer+'</b></div>';
+  }
+}
+function judge(id,ok){ S.answers[id].ok=ok; renderHost(); }
+function finishJudging(){
+  for(const id in S.answers){ if(S.answers[id].ok)S.players[id].score+=CONTENT.points; }
+  S.phase='reveal'; pushState(); renderHost(); afterReveal();
+}
+function afterReveal(){
+  document.getElementById('btnReveal').disabled=true;
+  document.getElementById('btnNext').disabled=false;
+  document.getElementById('btnNext').textContent=(S.qIndex+1>=CONTENT.questions.length)?'סיום והכרזת מנצח':'השאלה הבאה';
+}
+function finishGame(){ S.phase='end'; clearInterval(timerInt); pushState(); renderHost(); }
+function hostReset(){
+  S={phase:'lobby',qIndex:-1,timeLeft:0,players:{},answers:{}}; clearInterval(timerInt);
+  document.getElementById('btnStart').disabled=false;
+  document.getElementById('btnNext').disabled=true;
+  document.getElementById('btnReveal').disabled=true;
+  pushState(); renderHost();
+}
+function renderHost(){
+  if(role!=='host')return;
+  const st=document.getElementById('hostState');
+  if(S.phase==='lobby')st.textContent='קוד המשחק: '+gameCode+' · רשימת מתמודדים: '+(Object.values(S.players).map(p=>p.name+(p.claimed?' ✔':' (ממתין למכשיר)')).join(', ')||'— הוסיפו מתמודדים למעלה');
+  else if(S.phase==='question')st.textContent='שאלה '+(S.qIndex+1)+'/'+CONTENT.questions.length+' רצה. ענו: '+Object.keys(S.answers).length+'/'+Object.keys(S.players).length;
+  else if(S.phase==='reveal')st.textContent='התשובה נחשפה. אפשר להמשיך.';
+  else if(S.phase==='end')st.textContent='המשחק הסתיים.';
+  const q=S.qIndex>=0?CONTENT.questions[S.qIndex]:null;
+  let rows='<tr><th>מתמודד</th><th>תשובה</th><th>ניקוד</th><th></th></tr>';
+  for(const id in S.players){
+    const p=S.players[id], a=S.answers[id];
+    let ansTxt=a? (q&&q.format==='closed'? (typeof a.value==='number'?q.options[a.value]:a.value) : a.value) :'—';
+    let judgeBtns='';
+    if(S.phase==='judging'&&a)judgeBtns='<button class="judgeBtn ok" onclick="judge(\''+id+'\',true)">נכון</button><button class="judgeBtn no" onclick="judge(\''+id+'\',false)">לא</button>'+(a.ok!==undefined?(a.ok?' <span class="tag">נכון</span>':' <span class="tag" style="background:var(--bad);color:#fff">לא נכון</span>'):'');
+    if(S.phase==='lobby')judgeBtns='<button class="judgeBtn no" onclick="removePlayer(\''+id+'\')">הסר</button>';
+    rows+='<tr><td>'+p.name+'</td><td>'+ansTxt+'</td><td>'+p.score+'</td><td>'+judgeBtns+'</td></tr>';
+  }
+  document.getElementById('hostTable').innerHTML=rows;
+}
+
+/* — רינדור אצל המצטרפים — */
+function updateTimers(v){
+  if(role==='hall')document.getElementById('hallTimer').textContent=v;
+  if(role==='player')document.getElementById('pTimer').textContent=v;
+}
+function applyState(st,q){
+  LS=st; LQ=q;
+  if(role==='hall')renderHall(st,q);
+  if(role==='player'){ if(!myId)renderJoin(st); else renderPlayer(st,q); }
+}
+function renderJoin(st){
+  const list=document.getElementById('joinList'),empty=document.getElementById('joinEmpty');
+  const free=Object.entries(st.players).filter(([id,p])=>!p.claimed);
+  if(Object.keys(st.players).length===0){list.innerHTML='';empty.style.display='block';empty.innerHTML='עדיין אין מתמודדים ברשימה.<br>הוסיפו מתמודדים בעמדת המפעיל.';return;}
+  if(free.length===0){list.innerHTML='';empty.style.display='block';empty.textContent='כל השמות ברשימה כבר נתפסו במכשירים אחרים.';return;}
+  empty.style.display='none';
+  list.innerHTML=free.map(([id,p])=>'<button class="pOpt" style="font-weight:700" onclick="claimSlot(\''+id+'\')">'+p.name+'</button>').join('');
+}
+function renderHall(st,q){
+  const msg=document.getElementById('hallMsg'),qb=document.getElementById('hallQ'),
+        qt=document.getElementById('hallQText'),opts=document.getElementById('hallOpts'),
+        pl=document.getElementById('hallPlayers');
+  pl.innerHTML=Object.entries(st.players).map(([id,p])=>{
+    const a=st.answers[id];
+    let cls='pchip'+(a?' answered':'');
+    if(st.phase==='reveal'&&a)cls+=a.ok?' right':' wrong';
+    return '<div class="'+cls+'"><span class="dot"></span>'+p.name+'<span class="score">'+p.score+'</span></div>';
+  }).join('');
+  if(st.phase==='lobby'){msg.textContent='ממתינים למתמודדים…';qb.style.display='none';opts.innerHTML='';}
+  else if(st.phase==='question'||st.phase==='judging'||st.phase==='reveal'){
+    msg.textContent=st.phase==='reveal'?'התשובה:':'שאלה '+(st.qIndex+1);
+    qb.style.display='block';
+    qt.innerHTML=q.text+(q.verse?'<span class="verse">'+q.verse+'</span>':'');
+    if(q.format==='closed'){
+      opts.innerHTML=q.options.map((o,i)=>{
+        let cls='hallOpt';
+        if(st.phase==='reveal')cls+=i===q.correct?' correct':' dim';
+        return '<div class="'+cls+'">'+o+'</div>';
+      }).join('');
+    }else{
+      opts.innerHTML=st.phase==='reveal'?'<div class="hallOpt correct" style="grid-column:1/-1">'+q.answer+'</div>':'';
+    }
+  }
+  else if(st.phase==='end'){
+    qb.style.display='none';
+    const ranked=Object.values(st.players).sort((a,b)=>b.score-a.score);
+    msg.textContent=ranked.length?'🏆 תוצאות סופיות':'המשחק הסתיים';
+    const medals=['🥇','🥈','🥉'];
+    opts.innerHTML=ranked.map((p,i)=>
+      '<div class="hallOpt'+(i===0?' correct':'')+'" style="grid-column:1/-1;display:flex;justify-content:space-between;align-items:center">'+
+      '<span>'+(medals[i]||(i+1)+'.')+' '+p.name+'</span><span style="font-weight:900">'+p.score+'</span></div>'
+    ).join('');
+  }
+}
+function renderPlayer(st,q){
+  if(!myId)return;
+  const pq=document.getElementById('pQ'),po=document.getElementById('pOpts'),
+        ow=document.getElementById('pOpenWrap'),pm=document.getElementById('pMsg');
+  document.getElementById('pScore').textContent=st.players[myId]?st.players[myId].score:0;
+  if(st.phase==='question'&&st.qIndex!==lastQi){
+    lastQi=st.qIndex; myChoice=null;
+    const oi=document.getElementById('pOpenInput');
+    oi.disabled=false; oi.value='';
+    document.getElementById('pOpenSend').disabled=false;
+  }
+  if(st.phase==='lobby'){lastQi=-1;myChoice=null;pq.style.display='none';po.innerHTML='';ow.style.display='none';pm.textContent='ממתינים לתחילת המשחק…';return;}
+  if(st.phase==='end'){
+    pq.style.display='none';po.innerHTML='';ow.style.display='none';
+    const ranked=Object.entries(st.players).sort((a,b)=>b[1].score-a[1].score);
+    const pos=ranked.findIndex(([pid])=>pid===myId)+1;
+    const me=st.players[myId];
+    pm.textContent=pos>0?'המשחק הסתיים. מקום '+pos+' מתוך '+ranked.length+' · '+me.score+' נקודות':'המשחק הסתיים.';
+    return;
+  }
+  pq.style.display='block';
+  pq.innerHTML=q.text+(q.verse?'<span class="verse">'+q.verse+'</span>':'');
+  if(q.format==='closed'){
+    ow.style.display='none';
+    po.innerHTML=q.options.map((o,i)=>{
+      let cls='pOpt';
+      if(myChoice===i)cls+=' chosen';
+      if(st.phase!=='question'||myChoice!==null)cls+=' locked';
+      if(st.phase==='reveal'){
+        if(i===q.correct)cls+=' reveal-right';
+        else if(myChoice===i)cls+=' reveal-wrong';
+      }
+      return '<button class="'+cls+'" onclick="pickOpt('+i+')">'+o+'</button>';
+    }).join('');
+  }else{
+    po.innerHTML='';
+    ow.style.display=(st.phase==='question')?'flex':'none';
+    if(myChoice!==null){
+      document.getElementById('pOpenInput').disabled=true;
+      document.getElementById('pOpenSend').disabled=true;
+    }
+  }
+  const a=st.answers[myId];
+  if(st.phase==='question')pm.textContent=myChoice===null?'בחרו תשובה':'התשובה נקלטה ✔';
+  else if(st.phase==='judging')pm.textContent='המפעיל בודק את התשובות…';
+  else if(st.phase==='reveal')pm.textContent=a?(a.ok?'✔ נכון! +'+CONTENT.points+' נקודות':'✘ לא נכון. התשובה: '+(q.format==='closed'?q.options[q.correct]:q.answer)):'לא נקלטה תשובה. התשובה: '+(q.format==='closed'?q.options[q.correct]:q.answer);
+}
+</script>
+</body>
+</html>
